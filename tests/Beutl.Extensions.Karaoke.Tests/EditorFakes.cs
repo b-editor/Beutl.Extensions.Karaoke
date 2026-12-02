@@ -35,7 +35,7 @@ internal sealed class EditorFixture : IDisposable
         Drawable.Lyrics.Value = new KaraokeLyrics(LrcParser.Parse(lyrics).Lines);
         Element = new Element { Start = { Value = MediaTime.FromSeconds(1) }, Length = { Value = MediaTime.FromSeconds(10) }, ZIndex = { Value = 2 } };
         Element.AddObject(Drawable);
-        Scene.AddChild(Element);
+        Scene.AddChild(Element, ElementOverlapHandling.Auto, true);
 
         // Wired like the editor's EditViewModel: the observer reports changes in the scene to the history.
         var sequence = new OperationSequenceGenerator();
@@ -84,7 +84,7 @@ internal sealed class EditorFixture : IDisposable
         drawable.Lyrics.Value = new KaraokeLyrics(LrcParser.Parse(lyrics).Lines);
         var element = new Element { Start = { Value = MediaTime.FromTimeSpan(start) }, Length = { Value = MediaTime.FromSeconds(10) }, ZIndex = { Value = 5 } };
         element.AddObject(drawable);
-        Scene.AddChild(element);
+        Scene.AddChild(element, ElementOverlapHandling.Auto, true);
         return drawable;
     }
 
