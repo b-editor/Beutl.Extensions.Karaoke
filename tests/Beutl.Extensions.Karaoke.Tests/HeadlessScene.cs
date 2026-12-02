@@ -1,6 +1,4 @@
 using Beutl.Composition;
-using Beutl.Configuration;
-using Beutl.Editor;
 using Beutl.Editor.Services;
 using Beutl.Engine;
 using Beutl.Graphics;
@@ -31,7 +29,7 @@ internal static class HeadlessScene
         {
             var element = new Element { Start = { Value = MediaTime.Zero }, Length = { Value = length }, ZIndex = { Value = layer++ } };
             element.AddObject(obj);
-            scene.AddChild(element);
+            scene.AddChild(element, ElementOverlapHandling.Auto, true);
         }
 
         return scene;
@@ -67,16 +65,20 @@ internal static class HeadlessScene
         TestContext.AddTestAttachment(path);
     }
 
-    // The timeline's split service requires a scene URI to assign the back half's file for the next save.
+    // Splits as the timeline does for objects that are not time-mapped media, such as a karaoke object: the back half
+    // is a copy starting at the cut, and each half is told which side it is. The timeline's split service is internal.
     public static Element Split(Scene scene, Element element, MediaTime at)
     {
-        string directory = Path.Combine(TestContext.CurrentContext.WorkDirectory, $"split-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
-        scene.Uri = new Uri(Path.Combine(directory, "split.scene"));
-        Element[] before = scene.Children.ToArray();
-        using var history = new HistoryManager(new OperationSequenceGenerator());
-        new ElementStructureService(history, new EditorConfig()).Split(scene, [element], at);
-        return scene.Children.Except(before).Single();
+        MediaTime forward = at - element.Start.Value;
+        MediaTime backward = element.Length.Value - forward;
+        ObjectRegenerator.Regenerate(element, out Element back);
+        back.Start.Value = at;
+        back.Length.Value = backward;
+        scene.MoveChild(element.ZIndex.Value, element.Start.Value, forward, element, true);
+        scene.AddChild(back, ElementOverlapHandling.Auto, true);
+        back.NotifySplitted(true, forward, -forward);
+        element.NotifySplitted(false, MediaTime.Zero, -backward);
+        return back;
     }
 
     /// <summary>Asserts that two frames are identical, pixel for pixel, and that they show something.</summary>
