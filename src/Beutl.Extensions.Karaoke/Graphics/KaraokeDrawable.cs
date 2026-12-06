@@ -208,6 +208,13 @@ public sealed partial class KaraokeDrawable : Drawable, IOriginalDurationProvide
                 Version++;
             }
 
+            // The fonts can also change while the renderer keeps them; the lines are then measured and drawn again.
+            if (_textLayout?.IsOutdated() == true)
+            {
+                _textLayout = null;
+                Version++;
+            }
+
             UpdateDocument();
             TimeSpan time = (context.Time - obj.TimeRange.Value.Start - TimeOffset).ToTimeSpan();
             if (time != LyricTime)

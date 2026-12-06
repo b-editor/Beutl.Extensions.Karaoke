@@ -18,6 +18,8 @@ internal sealed class LyricsLayout
     private readonly FontFamily _font;
     private readonly float _size;
     private readonly FontWeight _weight;
+    // How each text measured when the layout was made.
+    private readonly (float Width, FontMetrics Metrics)[] _measured;
 
     public LyricsLayout(FontManager fonts, IReadOnlyList<LyricLine> lines, FontFamily font, float size, FontWeight weight)
     {
@@ -29,6 +31,7 @@ internal sealed class LyricsLayout
         Texts = new FormattedText[lines.Count];
         SungTexts = new FormattedText[lines.Count];
         CharX = new float[lines.Count][];
+        _measured = new (float, FontMetrics)[lines.Count];
 
         for (int i = 0; i < lines.Count; i++)
         {
@@ -43,13 +46,15 @@ internal sealed class LyricsLayout
             }
 
             CharX[i] = boundaries;
-            MaxWidth = Math.Max(MaxWidth, Texts[i].Bounds.Width);
+            float width = Texts[i].Bounds.Width;
+            MaxWidth = Math.Max(MaxWidth, width);
 
             // Rows are sized by the font's ascent and descent, not by each line's ink, so every row has the
             // same baseline offset whatever characters it contains.
             FontMetrics metrics = Texts[i].Metrics;
             Ascent = Math.Min(Ascent, metrics.Ascent);
             Descent = Math.Max(Descent, metrics.Descent);
+            _measured[i] = (width, metrics);
         }
 
         if (LineHeight <= 0)
@@ -81,6 +86,21 @@ internal sealed class LyricsLayout
     public bool Matches(IReadOnlyList<LyricLine> lines, FontManager fonts, FontFamily font, float size, FontWeight weight)
     {
         return ReferenceEquals(lines, _lines) && ReferenceEquals(fonts, _fonts) && font.Equals(_font) && size == _size && weight == _weight;
+    }
+
+    // Whether a text no longer measures as it did when the layout was made. Fonts can come and go while Beutl runs, as
+    // when one is installed or put into the project; a text then shapes itself again, and the positions measured here
+    // no longer fit what it draws.
+    public bool IsOutdated()
+    {
+        for (int i = 0; i < Texts.Length; i++)
+        {
+            (float width, FontMetrics metrics) = _measured[i];
+            if (Texts[i].Bounds.Width != width || !Texts[i].Metrics.Equals(metrics))
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>The x position of a fractional character position.</summary>
