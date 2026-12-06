@@ -252,6 +252,7 @@ public class KaraokeRenderTests
         {
             foreach (Bitmap frame in frames)
                 frame.Dispose();
+            Directory.Delete(folder, true);
         }
     }
 
