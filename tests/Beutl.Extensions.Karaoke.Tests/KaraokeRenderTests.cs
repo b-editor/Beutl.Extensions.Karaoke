@@ -1,6 +1,8 @@
 using System.Text.Json.Nodes;
+using Beutl.Configuration;
 using Beutl.Extensions.Karaoke.Graphics;
 using Beutl.Extensions.Karaoke.Lyrics;
+using Beutl.Graphics.Rendering;
 using Beutl.Media;
 using Beutl.ProjectSystem;
 using Beutl.Serialization;
@@ -194,5 +196,86 @@ public class KaraokeRenderTests
             using Bitmap actual = HeadlessScene.Render(split, time);
             HeadlessScene.AssertSameFrame(expected, actual);
         }
+    }
+
+    // A font can be installed or put into the project while Beutl runs, and the editor keeps its renderer meanwhile.
+    // The letters of the new font are then placed and recolored as in an object made after it arrived.
+    [Test]
+    public void LinesFollowAFontThatArrivesWhileTheRendererIsKept()
+    {
+        HeadlessScene.EnsureAvailable();
+        (string file, FontFamily family) = FindMonospacedFont();
+        string folder = Path.Combine(TestContext.CurrentContext.WorkDirectory, $"fonts-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        var config = new FontConfig();
+        config.FontDirectories.Clear();
+        config.FontDirectories.Add(folder);
+        var fonts = new FontManager(config);
+        Assume.That(fonts.IsRegistered(family), Is.False, "The font is there from the start.");
+
+        KaraokeDrawable Create()
+        {
+            KaraokeDrawable drawable = CreateDrawable("[00:00.00]<00:00.00>iiiii <00:01.00>mmmmm<00:02.00>\n[00:05.00]");
+            drawable.FontFamily.Value = family;
+            return drawable;
+        }
+
+        Scene kept = HeadlessScene.Create((Create(), MediaTime.FromSeconds(10)));
+        Scene made = HeadlessScene.Create((Create(), MediaTime.FromSeconds(10)));
+        MediaTime now = MediaTime.FromSeconds(1.5);
+        MediaTime later = MediaTime.FromSeconds(1.75);
+        // While paused the same frame is drawn again, and while playing the next one.
+        Bitmap[] frames = RenderThread.Dispatcher.Invoke(() =>
+        {
+            using var renderer = new SceneRenderer(kept, new SceneRenderServices(fonts), RenderIntent.Delivery);
+            Bitmap before = HeadlessScene.Render(renderer, now);
+            using (FileStream stream = File.OpenRead(file))
+                fonts.AddFont(stream);
+
+            using var newRenderer = new SceneRenderer(made, new SceneRenderServices(fonts), RenderIntent.Delivery);
+            return new[]
+            {
+                before, HeadlessScene.Render(renderer, now), HeadlessScene.Render(renderer, later),
+                HeadlessScene.Render(newRenderer, now), HeadlessScene.Render(newRenderer, later),
+            };
+        });
+
+        try
+        {
+            var fallback = Analyze(frames[0]);
+            var arrived = Analyze(frames[3]);
+            Assert.That(arrived.MaxX - arrived.MinX, Is.Not.EqualTo(fallback.MaxX - fallback.MinX), "The font changes the width of the line.");
+            HeadlessScene.AssertSameFrame(frames[3], frames[1]);
+            HeadlessScene.AssertSameFrame(frames[4], frames[2]);
+        }
+        finally
+        {
+            foreach (Bitmap frame in frames)
+                frame.Dispose();
+            Directory.Delete(folder, true);
+        }
+    }
+
+    // A monospaced font the platform installs, whose letters measure unlike those of the default font.
+    private static (string File, FontFamily Family) FindMonospacedFont()
+    {
+        (string File, string Family)[] candidates =
+        [
+            ("cour.ttf", "Courier New"), ("consola.ttf", "Consolas"), ("Courier New.ttf", "Courier New"),
+            ("Menlo.ttc", "Menlo"), ("DejaVuSansMono.ttf", "DejaVu Sans Mono"), ("LiberationMono-Regular.ttf", "Liberation Mono"),
+        ];
+        var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, MatchCasing = MatchCasing.CaseInsensitive };
+        string[] folders = [.. new FontConfig().FontDirectories.Where(Directory.Exists)];
+        foreach ((string name, string family) in candidates)
+        {
+            foreach (string folder in folders)
+            {
+                if (Directory.EnumerateFiles(folder, name, options).FirstOrDefault() is { } file)
+                    return (file, new FontFamily(family));
+            }
+        }
+
+        Assert.Ignore("No monospaced font is installed.");
+        return default;
     }
 }
