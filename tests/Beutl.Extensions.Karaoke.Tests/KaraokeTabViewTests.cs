@@ -410,6 +410,26 @@ public class KaraokeTabViewTests
         return control;
     }
 
+    // Named as the panel of fields in Beutl's element panel, which is what the editor looks for.
+    private sealed class PropertyFieldsPanel : StackPanel;
+
+    [AvaloniaTest]
+    public void AsAFieldTheWholeBoxShowsTheLineCountAndOpensTheTab()
+    {
+        using var f = new EditorFixture();
+        Control control = CreateLyricsEditor(f.Drawable, f.Context);
+        var window = new Window { Width = 400, Height = 200, Content = new PropertyFieldsPanel { Children = { control } } };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+
+        Button field = Find<Button>(control).Single();
+        Assert.That(Find<TextBlock>(field).Select(t => t.Text), Is.EqualTo(new[] { "歌詞", "3 行", "編集" }));
+        SaveForInspection(window, "karaoke-property-field.png");
+        Click(field);
+
+        Assert.That(f.Context.OpenRequests, Has.Count.EqualTo(1));
+    }
+
     [AvaloniaTest]
     public void PropertyPanelShowsTheLineCountAndOpensTheTab()
     {
