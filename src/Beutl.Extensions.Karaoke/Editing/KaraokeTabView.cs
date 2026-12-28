@@ -1,7 +1,9 @@
 using System.Globalization;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
 using Avalonia.Data.Converters;
@@ -13,8 +15,10 @@ using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Beutl.Controls;
 using Beutl.Extensions.Karaoke.Localization;
 using Beutl.Extensions.Karaoke.Lyrics;
+using FluentIcons.Avalonia.Fluent;
 using FluentIcons.Common;
 using static Beutl.Extensions.Karaoke.Editing.BeutlUi;
 
@@ -48,9 +52,10 @@ public sealed class KaraokeTabView : UserControl
     private readonly Control _detailMulti;
     private readonly TextBlock _detailMultiText = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly Control _detailSingle;
+    private readonly Border _detailPane;
     private readonly Control _tapPanel;
     private readonly Control _timingTools;
-    private readonly TextBlock _tapLine = new() { FontSize = 22, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _tapLine = new() { FontSize = 20, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _tapCount = Secondary();
     private readonly List<IDisposable> _subscriptions = [];
     private KaraokeTabViewModel? _viewModel;
@@ -65,6 +70,8 @@ public sealed class KaraokeTabView : UserControl
         {
             SelectionMode = SelectionMode.Multiple,
             Background = Brushes.Transparent,
+            // A row has 2 px around its fill, which starts and ends where the fields do.
+            Margin = new Thickness(Gap - 2, 0),
             ItemTemplate = new FuncDataTemplate<LyricRowViewModel>(BuildRow, supportsRecycling: true),
             [!ItemsControl.ItemsSourceProperty] = new Binding(nameof(KaraokeTabViewModel.Rows)),
         };
@@ -72,7 +79,7 @@ public sealed class KaraokeTabView : UserControl
         {
             Setters =
             {
-                new Setter(PaddingProperty, new Thickness(8, 4)),
+                new Setter(PaddingProperty, new Thickness(FieldTextInset, 4)),
                 new Setter(MinHeightProperty, 0d),
             },
         });
@@ -85,41 +92,52 @@ public sealed class KaraokeTabView : UserControl
         _locateButton = IconButton(Icon.TargetArrow, Strings.SelectInTimeline, () => ViewModel?.SelectTargetInTimeline());
 
         _detailNone = Secondary(Strings.SelectLine);
+        _detailNone.Margin = new Thickness(Gap);
         _detailMulti = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 8,
+            Margin = new Thickness(Gap),
+            Spacing = Gap,
             Children = { _detailMultiText, TextButton(Strings.Delete, DeleteSelected) },
         };
         (_detailSingle, _tapPanel, _timingTools) = BuildDetailForm();
 
-        _body = new Grid();
-        _body.Children.Add(BuildListPane());
-        _body.Children.Add(new ScrollViewer
+        // The fields lie on the bare panel, which a line divides from the list.
+        _detailPane = new Border
         {
             IsVisible = false,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            Content = Group(new StackPanel { Spacing = 8, Children = { _detailNone, _detailMulti, _detailSingle } }),
-        });
+            Child = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = new Panel { Children = { _detailNone, _detailMulti, _detailSingle } },
+            },
+        };
+        WithResource(_detailPane, Border.BorderBrushProperty, "DividerStrokeColorDefaultBrush");
+
+        _body = new Grid();
+        _body.Children.Add(BuildListPane());
+        _body.Children.Add(_detailPane);
         _body[!IsVisibleProperty] = new Binding("Target.Value") { Converter = ObjectConverters.IsNotNull };
 
-        TextBlock noTargetTitle = EmptyTitle();
-        noTargetTitle[!TextBlock.TextProperty] = new Binding("TargetMessage.Value");
-        StackPanel noTarget = EmptyState(Icon.MusicNote1, noTargetTitle);
-        noTarget[!IsVisibleProperty] = new Binding("Target.Value") { Converter = ObjectConverters.IsNull };
+        var noTarget = new EmptyState
+        {
+            Icon = new FluentIcon { Icon = Icon.MusicNote1 },
+            [!EmptyState.TitleProperty] = new Binding("TargetMessage.Value"),
+            [!IsVisibleProperty] = new Binding("Target.Value") { Converter = ObjectConverters.IsNull },
+        };
 
         TextBlock status = Secondary();
-        status.Margin = new Thickness(0, 0, 0, 8);
+        status.Margin = new Thickness(Gap, Gap, Gap, 0);
         status[!TextBlock.TextProperty] = new Binding("Status.Value");
         status[!IsVisibleProperty] = new Binding("Status.Value") { Converter = StringConverters.IsNotNullOrEmpty };
 
-        var content = new DockPanel { Margin = new Thickness(8), LastChildFill = true };
+        var content = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(status, Dock.Top);
         content.Children.Add(status);
         content.Children.Add(new Panel { Children = { _body, noTarget } });
 
         var editorPage = new DockPanel { LastChildFill = true };
-        Border bar = BuildEditorBar();
+        ToolTabBar bar = BuildEditorBar();
         DockPanel.SetDock(bar, Dock.Top);
         editorPage.Children.Add(bar);
         editorPage.Children.Add(content);
@@ -177,14 +195,15 @@ public sealed class KaraokeTabView : UserControl
         _wide = wide;
         _showDetail = showDetail;
         Control list = _body.Children[0];
-        Control detail = _body.Children[1];
+        Control detail = _detailPane;
         detail.IsVisible = showDetail;
+        _detailPane.BorderThickness = wide ? new Thickness(1, 0, 0, 0) : new Thickness(0, 1, 0, 0);
         if (wide)
         {
             _body.RowDefinitions = [];
-            _body.ColumnDefinitions = new ColumnDefinitions(showDetail ? $"*,8,{DetailWidth}" : "*,0,0");
+            _body.ColumnDefinitions = new ColumnDefinitions(showDetail ? $"*,{DetailWidth}" : "*,0");
             Grid.SetRow(detail, 0);
-            Grid.SetColumn(detail, 2);
+            Grid.SetColumn(detail, 1);
         }
         else
         {
@@ -192,9 +211,9 @@ public sealed class KaraokeTabView : UserControl
             // squeezing the list to nothing and cutting the editor off.
             _body.ColumnDefinitions = [];
             _body.RowDefinitions = showDetail
-                ? [new RowDefinition(2, GridUnitType.Star) { MinHeight = ListPaneMinHeight }, new RowDefinition(8, GridUnitType.Pixel), new RowDefinition(3, GridUnitType.Star)]
-                : new RowDefinitions("*,0,0");
-            Grid.SetRow(detail, 2);
+                ? [new RowDefinition(2, GridUnitType.Star) { MinHeight = ListPaneMinHeight }, new RowDefinition(3, GridUnitType.Star)]
+                : new RowDefinitions("*,0");
+            Grid.SetRow(detail, 1);
             Grid.SetColumn(detail, 0);
         }
 
@@ -204,7 +223,7 @@ public sealed class KaraokeTabView : UserControl
 
     // ---------------------------------------------------------------- editor page
 
-    private Border BuildEditorBar()
+    private ToolTabBar BuildEditorBar()
     {
         TextBlock count = Secondary();
         count.VerticalAlignment = VerticalAlignment.Center;
@@ -243,19 +262,22 @@ public sealed class KaraokeTabView : UserControl
     private Control BuildListPane()
     {
         Grid header = Columns(Secondary(Strings.Start), Secondary(Strings.End), Secondary(Strings.CharacterTiming), Secondary(Strings.Lyrics));
-        header.Margin = new Thickness(9, 0, 9, 4);
+        header.Margin = new Thickness(Gap + FieldTextInset, Gap, Gap + FieldTextInset, 4);
 
-        TextBlock emptyTitle = EmptyTitle();
-        emptyTitle[!TextBlock.TextProperty] = new Binding("EmptyMessage.Value");
         Button import = TextButton(Strings.ImportEllipsis, () => ViewModel?.OpenImportPage(), accent: true);
         import[!IsVisibleProperty] = new Binding("TotalCount.Value") { Converter = s_isZero };
-        StackPanel empty = EmptyState(Icon.MusicNote1, emptyTitle, import);
-        empty[!IsVisibleProperty] = new Binding("EmptyMessage.Value") { Converter = StringConverters.IsNotNullOrEmpty };
+        var empty = new EmptyState
+        {
+            Icon = new FluentIcon { Icon = Icon.MusicNote1 },
+            Content = import,
+            [!EmptyState.TitleProperty] = new Binding("EmptyMessage.Value"),
+            [!IsVisibleProperty] = new Binding("EmptyMessage.Value") { Converter = StringConverters.IsNotNullOrEmpty },
+        };
 
         var pane = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(header, Dock.Top);
         pane.Children.Add(header);
-        pane.Children.Add(Group(new Panel { Children = { _list, empty } }, new Thickness(0)));
+        pane.Children.Add(new Panel { Children = { _list, empty } });
         return pane;
     }
 
@@ -293,61 +315,30 @@ public sealed class KaraokeTabView : UserControl
 
     private (Control Form, Control TapPanel, Control TimingTools) BuildDetailForm()
     {
-        Grid form = Rows();
-
-        TextBox start = Field(nameof(LyricRowViewModel.StartText));
-        start.Width = 100;
-        AddRow(form, 0, Strings.Start, new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 2,
-            Children =
-            {
-                start,
-                IconButton(Icon.ClockArrowDownload, Strings.SetToPlayhead, () => WithRow(r => ViewModel?.SetStartToPlayhead(r))),
-                IconButton(Icon.ArrowStepIn, Strings.SeekToTime, () => WithRow(r => ViewModel?.Seek(r))),
-            },
-        });
-
-        TextBox end = Field(nameof(LyricRowViewModel.EndText));
-        end.Width = 100;
-        AddRow(form, 1, Strings.End, new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 2,
-            Children =
-            {
-                end,
-                IconButton(Icon.ClockArrowDownload, Strings.SetToPlayhead, () => WithRow(r => ViewModel?.SetEndToPlayhead(r))),
-            },
-        });
-
-        AddRow(form, 2, Strings.Lyrics, Field(nameof(LyricRowViewModel.Text)));
+        TextBox start = TextField(Strings.Start, Field(nameof(LyricRowViewModel.StartText)), FieldButtons(
+            IconButton(Icon.ClockArrowDownload, Strings.SetToPlayhead, () => WithRow(r => ViewModel?.SetStartToPlayhead(r))),
+            IconButton(Icon.ArrowStepIn, Strings.SeekToTime, () => WithRow(r => ViewModel?.Seek(r)))));
+        TextBox end = TextField(Strings.End, Field(nameof(LyricRowViewModel.EndText)), FieldButtons(
+            IconButton(Icon.ClockArrowDownload, Strings.SetToPlayhead, () => WithRow(r => ViewModel?.SetEndToPlayhead(r)))));
+        TextBox text = TextField(Strings.Lyrics, Field(nameof(LyricRowViewModel.Text)));
+        FieldsPanel.SetFillsRow(text, true);
 
         // Per-character timing: the runs as chips with their times, or a note that there are none.
         var segments = new ItemsControl
         {
-            ItemsPanel = new FuncTemplate<Panel?>(() => new WrapPanel { Orientation = Orientation.Horizontal }),
+            ItemsPanel = new FuncTemplate<Panel?>(() => new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = Gap, LineSpacing = Gap }),
             ItemTemplate = new FuncDataTemplate<LyricSegmentViewModel>(BuildSegmentChip, supportsRecycling: false),
             [!ItemsControl.ItemsSourceProperty] = new Binding(nameof(LyricRowViewModel.Segments)),
         };
-        TextBox sungEnd = Field(nameof(LyricRowViewModel.SungEndText));
-        sungEnd.Width = 88;
+        TextBox sungEnd = TextField(Strings.SungEnd, Field(nameof(LyricRowViewModel.SungEndText)));
         ToolTip.SetTip(sungEnd, Strings.SungEnd);
-        TextBlock sungEndLabel = Secondary(Strings.SungEnd);
-        sungEndLabel.VerticalAlignment = VerticalAlignment.Center;
         var timed = new StackPanel
         {
-            Spacing = 4,
-            Children =
-            {
-                segments,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { sungEndLabel, sungEnd } },
-            },
+            Spacing = Gap,
+            Children = { segments, sungEnd },
             [!IsVisibleProperty] = new Binding(nameof(LyricRowViewModel.HasWordTiming)),
         };
         TextBlock untimed = Secondary(Strings.NotSet);
-        untimed.Margin = new Thickness(0, 6, 0, 0);
         untimed[!IsVisibleProperty] = new Binding(nameof(LyricRowViewModel.HasWordTiming)) { Converter = BoolConverters.Not };
 
         Button clearTiming = TextButton(Strings.ClearTiming, () => WithRow(r => ViewModel?.ClearWordTiming(r)));
@@ -356,15 +347,15 @@ public sealed class KaraokeTabView : UserControl
         ToolTip.SetTip(tap, Strings.TapTimingTip);
         var tools = new StackPanel
         {
-            Spacing = 8,
+            Spacing = Gap,
             Children =
             {
                 timed,
                 untimed,
-                new StackPanel
+                new WrapPanel
                 {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 6,
+                    ItemSpacing = Gap,
+                    LineSpacing = Gap,
                     Children = { tap, TextButton(Strings.DistributeEvenly, () => WithRow(r => ViewModel?.DistributeEvenly(r))), clearTiming },
                 },
             },
@@ -375,37 +366,50 @@ public sealed class KaraokeTabView : UserControl
         Button hit = TextButton(Strings.TapShortcut, () => ViewModel?.Tap(), accent: true);
         hit.MinWidth = 120;
         _tapCount.VerticalAlignment = VerticalAlignment.Center;
-        var startsPlayback = new CheckBox
+        Border startsPlayback = SwitchField(Strings.TapStartsPlayback, new ToggleButton
         {
-            Content = Strings.TapStartsPlayback,
-            [!CheckBox.IsCheckedProperty] = new Binding("DataContext.TapStartsPlayback.Value") { Source = this, Mode = BindingMode.TwoWay },
-        };
+            [!ToggleButton.IsCheckedProperty] = new Binding("DataContext.TapStartsPlayback.Value") { Source = this, Mode = BindingMode.TwoWay },
+        });
         ToolTip.SetTip(startsPlayback, Strings.TapStartsPlaybackTip);
         var tapPanel = new StackPanel
         {
-            Spacing = 8,
+            Spacing = Gap,
             Children =
             {
                 _tapLine,
                 prompt,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { hit, TextButton(Strings.Cancel, () => ViewModel?.CancelTapping()), _tapCount } },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = Gap, Children = { hit, TextButton(Strings.Cancel, () => ViewModel?.CancelTapping()), _tapCount } },
                 startsPlayback,
             },
         };
 
-        AddRow(form, 3, Strings.CharacterTiming, new Panel { Children = { tools, tapPanel } }, alignTop: true);
+        var form = new StackPanel
+        {
+            Children =
+            {
+                Section(new FieldsPanel { Children = { start, end, text } }, first: true),
+                Section(new Panel { Children = { tools, tapPanel } }, Strings.CharacterTiming),
+            },
+        };
         return (form, tapPanel, tools);
+    }
+
+    // The buttons at the end of a field. The middle of the last icon is 18 px from its edge, and the next one 28 px before it.
+    private static StackPanel FieldButtons(params Button[] buttons)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 0, -7, 0) };
+        panel.Children.AddRange(buttons);
+        return panel;
     }
 
     private Control BuildSegmentChip(LyricSegmentViewModel segment, INameScope scope)
     {
         var character = new Button
         {
-            Padding = new Thickness(6, 2),
             MinWidth = 0,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Center,
-            Content = new TextBlock { FontSize = 18, [!TextBlock.TextProperty] = new Binding(nameof(LyricSegmentViewModel.Text)) },
+            Content = new TextBlock { FontSize = 20, [!TextBlock.TextProperty] = new Binding(nameof(LyricSegmentViewModel.Text)) },
         };
         WithResource(character, StyledElement.ThemeProperty, "ToolTabBarIconButtonTheme");
         ToolTip.SetTip(character, Strings.SeekToTime);
@@ -417,12 +421,8 @@ public sealed class KaraokeTabView : UserControl
 
         TextBox time = Field(nameof(LyricSegmentViewModel.TimeText));
         time.Width = 84;
-        time.FontSize = 12;
-        time.MinHeight = 0;
-
-        Border chip = Group(new StackPanel { Spacing = 2, Children = { character, time } }, new Thickness(4));
-        chip.Margin = new Thickness(0, 0, 6, 6);
-        return chip;
+        AutomationProperties.SetName(time, $"{Strings.Start}: {segment.Text}");
+        return new StackPanel { Spacing = 2, Children = { character, time } };
     }
 
     // The line with the timed part in the sung colour and the unit to tap next underlined.
@@ -440,13 +440,12 @@ public sealed class KaraokeTabView : UserControl
         {
             _tapLine.Inlines.Add(new Run(state.Text.Substring(state.DoneChars, state.CurrentLength))
             {
-                FontWeight = FontWeight.Bold,
                 TextDecorations = TextDecorations.Underline,
             });
         }
 
         var rest = new Run(state.Text[(state.DoneChars + state.CurrentLength)..]);
-        rest.Bind(TextElement.ForegroundProperty, _tapLine.GetResourceObservable("TextFillColorTertiaryBrush"));
+        rest.Bind(TextElement.ForegroundProperty, _tapLine.GetResourceObservable("TextFillColorSecondaryBrush"));
         _tapLine.Inlines.Add(rest);
         _tapCount.Text = string.Create(CultureInfo.InvariantCulture, $"{Math.Min(state.Tapped + 1, state.Total + 1)} / {state.Total + 1}");
     }
@@ -598,54 +597,49 @@ public sealed class KaraokeTabView : UserControl
 
     private Control BuildImportPage()
     {
-        var paste = new TextBox
+        Border paste = MultilineField(Strings.Paste, new TextBox
         {
             AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            Height = 140,
+            Height = 120,
             PlaceholderText = Strings.PastePlaceholder,
             [!TextBox.TextProperty] = new Binding("PastedText.Value") { Mode = BindingMode.TwoWay },
-        };
+        });
         Button importPasted = TextButton(Strings.Import, () => ViewModel?.ImportPastedText(), accent: true);
         importPasted.HorizontalAlignment = HorizontalAlignment.Right;
         importPasted[!IsEnabledProperty] = new Binding("PastedText.Value") { Converter = StringConverters.IsNotNullOrEmpty };
 
-        Button file = TextButton(Strings.ChooseFile, ImportAsync);
-        file.HorizontalAlignment = HorizontalAlignment.Left;
+        Border file = ButtonField(Strings.File, Strings.ChooseFile, Icon.FolderOpen, ImportAsync);
         ToolTip.SetTip(file, Strings.LyricsFileTypes);
 
-        var mode = new ComboBox
+        Border mode = ChoiceField(Strings.ExistingLyrics, new ComboBox
         {
             ItemsSource = new[] { Strings.Replace, Strings.Append },
-            MinWidth = 140,
-            [!Avalonia.Controls.Primitives.SelectingItemsControl.SelectedIndexProperty] = new Binding("ReplaceOnImport.Value") { Mode = BindingMode.TwoWay, Converter = ReplaceModeConverter.Instance },
-        };
+            [!SelectingItemsControl.SelectedIndexProperty] = new Binding("ReplaceOnImport.Value") { Mode = BindingMode.TwoWay, Converter = ReplaceModeConverter.Instance },
+        });
 
-        Grid sources = Rows();
-        AddRow(sources, 0, Strings.Paste, new StackPanel { Spacing = 8, Children = { paste, importPasted } }, alignTop: true);
-        AddRow(sources, 1, Strings.File, file);
-        AddRow(sources, 2, Strings.ExistingLyrics, mode);
-
+        // What is wrong, below the fields and under their names.
         TextBlock notice = Secondary();
+        notice.Margin = new Thickness(FieldTextInset, -4, FieldTextInset, 0);
         WithResource(notice, TextBlock.ForegroundProperty, "SystemFillColorCriticalBrush");
         notice[!TextBlock.TextProperty] = new Binding("ImportNotice.Value");
         notice[!IsVisibleProperty] = new Binding("ImportNotice.Value") { Converter = StringConverters.IsNotNullOrEmpty };
 
-        TextBlock historyTitle = new() { Text = Strings.History, [!IsVisibleProperty] = new Binding("ImportJobs.Count") { Converter = s_isPositive } };
-        var jobs = new ItemsControl
-        {
-            // Rows draw a separator above themselves; the first one tucks under the group's border.
-            Margin = new Thickness(0, -1, 0, 0),
-            ItemTemplate = new FuncDataTemplate<ImportJobViewModel>(BuildJob, supportsRecycling: false),
-            [!ItemsControl.ItemsSourceProperty] = new Binding(nameof(KaraokeTabViewModel.ImportJobs)),
-        };
-        Border history = Group(jobs, new Thickness(0));
+        Border history = Section(
+            new ItemsControl
+            {
+                ItemTemplate = new FuncDataTemplate<ImportJobViewModel>(BuildJob, supportsRecycling: false),
+                [!ItemsControl.ItemsSourceProperty] = new Binding(nameof(KaraokeTabViewModel.ImportJobs)),
+            },
+            Strings.History);
         history[!IsVisibleProperty] = new Binding("ImportJobs.Count") { Converter = s_isPositive };
 
         return BuildPage(Strings.ImportLyrics, new StackPanel
         {
-            Spacing = 12,
-            Children = { Group(sources), notice, historyTitle, history },
+            Children =
+            {
+                Section(new StackPanel { Spacing = Gap, Children = { paste, importPasted, file, mode, notice } }, first: true),
+                history,
+            },
         });
     }
 
@@ -657,15 +651,15 @@ public sealed class KaraokeTabView : UserControl
         Grid.SetColumn(titleText, 1);
         row.Children.Add(IconButton(Icon.ArrowLeft, Strings.BackShortcut, () => ViewModel?.CloseImportPage()));
         row.Children.Add(titleText);
-        Border bar = ToolBar(row);
+        ToolTabBar bar = ToolBar(row);
 
         var page = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(bar, Dock.Top);
         page.Children.Add(bar);
         page.Children.Add(new ScrollViewer
         {
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            Content = new Border { Padding = new Thickness(8), Child = content },
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = content,
         });
         page.KeyDown += (_, e) =>
         {
@@ -689,7 +683,7 @@ public sealed class KaraokeTabView : UserControl
             Spacing = 2,
             Children =
             {
-                new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, [!TextBlock.TextProperty] = new Binding(nameof(ImportJobViewModel.Title)) },
+                new TrimmedTextBlock { [!TextBlock.TextProperty] = new Binding(nameof(ImportJobViewModel.Title)) },
                 caption,
                 message,
             },
@@ -697,39 +691,28 @@ public sealed class KaraokeTabView : UserControl
 
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
         row.Children.Add(details);
-        Border pill = StatePill(job);
-        Grid.SetColumn(pill, 1);
-        row.Children.Add(pill);
+        StatusLabel state = StateLabel(job);
+        Grid.SetColumn(state, 1);
+        row.Children.Add(state);
 
-        var item = new Border { Padding = new Thickness(12), BorderThickness = new Thickness(0, 1, 0, 0), Child = row };
-        return WithResource(item, Border.BorderBrushProperty, "DividerStrokeColorDefaultBrush");
+        row.Margin = new Thickness(0, 4, 0, 8);
+        return row;
     }
 
-    // The coloured state label of Beutl's lists (the proxies tab, for one).
-    private static Border StatePill(ImportJobViewModel job)
+    private static StatusLabel StateLabel(ImportJobViewModel job)
     {
-        var text = new TextBlock { FontSize = 12 };
-        var pill = new Border
-        {
-            Padding = new Thickness(8, 3),
-            CornerRadius = new CornerRadius(4),
-            VerticalAlignment = VerticalAlignment.Top,
-            Child = text,
-        };
-        IDisposable? background = null;
+        // As high as the first line of the row, which it says the state of.
+        var label = new StatusLabel { VerticalAlignment = VerticalAlignment.Top };
 
         void Update()
         {
-            (string label, string key) = job.State switch
+            (label.Text, label.Kind) = job.State switch
             {
-                ImportJobState.Running => (Strings.JobRunning, "SubtleFillColorSecondaryBrush"),
-                ImportJobState.Succeeded => (Strings.JobSucceeded, "SystemFillColorSuccessBackgroundBrush"),
-                ImportJobState.Failed => (Strings.JobFailed, "SystemFillColorCriticalBackgroundBrush"),
-                _ => (Strings.JobCanceled, "SystemFillColorCautionBackgroundBrush"),
+                ImportJobState.Running => (Strings.JobRunning, StatusLabelKind.Accent),
+                ImportJobState.Succeeded => (Strings.JobSucceeded, StatusLabelKind.Success),
+                ImportJobState.Failed => (Strings.JobFailed, StatusLabelKind.Critical),
+                _ => (Strings.JobCanceled, StatusLabelKind.Neutral),
             };
-            text.Text = label;
-            background?.Dispose();
-            background = pill.Bind(Border.BackgroundProperty, pill.GetResourceObservable(key));
         }
 
         Update();
@@ -738,7 +721,7 @@ public sealed class KaraokeTabView : UserControl
             if (e.PropertyName == nameof(ImportJobViewModel.State))
                 Update();
         };
-        return pill;
+        return label;
     }
 
     // ---------------------------------------------------------------- files
