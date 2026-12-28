@@ -1,5 +1,7 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
@@ -51,7 +53,7 @@ public class KaraokeTabViewTests
         Find<Button>(view).Single(b => ToolTip.GetTip(b) is string tip && tip.StartsWith(name, StringComparison.Ordinal));
 
     private static ScrollViewer[] DetailPane(Control view) =>
-        Find<ScrollViewer>(view).Where(s => s.Content is Border b && b.Classes.Contains("options-group")).ToArray();
+        Find<ScrollViewer>(view).Where(s => s.GetVisualDescendants().OfType<FieldsPanel>().Any()).ToArray();
 
     private static void Click(Button button)
     {
@@ -130,7 +132,7 @@ public class KaraokeTabViewTests
 
         f.ViewModel.OpenImportPage();
         Dispatcher.UIThread.RunJobs();
-        Find<Button>(view).Single(b => b.Content as string == "ファイルを選ぶ…").Focus();
+        Find<Button>(view).Single(b => AutomationProperties.GetName(b) == "ファイル: ファイルを選ぶ…").Focus();
         window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         Dispatcher.UIThread.RunJobs();
         Assert.That(f.ViewModel.IsImportPageOpen.Value, Is.False);
@@ -185,6 +187,26 @@ public class KaraokeTabViewTests
 
         Press(window, Key.Enter, PhysicalKey.Enter);
         Assert.That(f.Texts[0], Is.EqualTo("いちばん"));
+    }
+
+    [AvaloniaTest]
+    public void EnterPressesTheButtonsInTheTimeFields()
+    {
+        using var f = new EditorFixture();
+        (Window window, KaraokeTabView view) = Open(f);
+        Select(view, f.ViewModel.Rows[0]);
+        Button[] buttons = Find<TextBox>(view).SelectMany(box => box.GetVisualDescendants().OfType<Button>())
+            .Where(button => button.IsEffectivelyVisible).ToArray();
+        Assert.That(buttons, Has.Length.EqualTo(3), "Start has two buttons, and end has one.");
+        int pressed = 0;
+        foreach (Button button in buttons)
+        {
+            button.Click += (_, _) => pressed++;
+            Assert.That(button.Focus(NavigationMethod.Tab), Is.True);
+            Press(window, Key.Enter, PhysicalKey.Enter);
+        }
+
+        Assert.That(pressed, Is.EqualTo(3));
     }
 
     [AvaloniaTest]
@@ -261,7 +283,7 @@ public class KaraokeTabViewTests
         Select(view, f.ViewModel.Rows[2]);
         Click(view, "タップで付ける");
 
-        CheckBox startsPlayback = Find<CheckBox>(view).Single(c => c.Content as string == "最初のタップで再生");
+        ToggleButton startsPlayback = Find<ToggleButton>(view).Single(c => c.Content as string == "最初のタップで再生");
         Assert.That(startsPlayback.IsChecked, Is.True);
         Assert.That(Find<TextBlock>(view).Select(t => t.Text), Does.Contain("T で再生を開始"));
         Find<Button>(view).Single(b => b.Content as string == "打つ (T)").Focus();
@@ -336,6 +358,10 @@ public class KaraokeTabViewTests
             Assert.That(titleOrigin.Y, Is.GreaterThan(listOrigin.Y + list.Bounds.Height));
 
         SaveForInspection(window, $"karaoke-tab-{culture}-{width}.png");
+
+        Select(view, f.ViewModel.Rows[1]);
+        Assert.That(f.ViewModel.Rows[1].HasWordTiming, Is.True);
+        SaveForInspection(window, $"karaoke-timed-{culture}-{width}.png");
     }
 
     [AvaloniaTest]

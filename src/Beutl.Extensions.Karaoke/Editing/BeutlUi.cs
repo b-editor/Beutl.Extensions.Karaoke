@@ -1,48 +1,43 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
+using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Beutl.Controls;
+using Beutl.Controls.PropertyEditors;
 using FluentIcons.Avalonia.Fluent;
 using FluentIcons.Common;
 
 namespace Beutl.Extensions.Karaoke.Editing;
 
 /// <summary>
-/// Builds controls that look like Beutl's own tool tabs. Extensions cannot reference Beutl.Controls, so its
-/// ToolTabBar and styles are rebuilt here from the same theme resources and style classes, which Beutl provides
-/// at run time.
+/// Builds the parts of a tool tab from Beutl's own controls and themes, by the rules of Beutl's
+/// docs/development/ui-design.md: values are fields with their names inside, and lines divide sections.
 /// </summary>
 internal static class BeutlUi
 {
-    /// <summary>The bar at the top of a tool tab: a title, then actions on the right.</summary>
-    public static Border ToolBar(Control content)
-    {
-        var bar = new Border
-        {
-            MinHeight = 38,
-            Padding = new Thickness(4, 2),
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = content,
-        };
-        return WithResource(bar, Border.BorderBrushProperty, "DividerStrokeColorDefaultBrush");
-    }
+    /// <summary>What a tool tab leaves between its edge and its content, and between two fields.</summary>
+    public const double Gap = 8;
 
-    public static TextBlock BarTitle(string text) => new()
+    /// <summary>Where the text in a field starts and ends, from the edge of the field.</summary>
+    public const double FieldTextInset = 11;
+
+    /// <summary>The bar at the top of a tool tab: a title, then actions on the right.</summary>
+    public static ToolTabBar ToolBar(Control content) => new() { Content = content };
+
+    public static TextBlock BarTitle(string text)
     {
-        Text = text,
-        Margin = new Thickness(8, 0),
-        VerticalAlignment = VerticalAlignment.Center,
-        TextTrimming = TextTrimming.CharacterEllipsis,
-    };
+        var title = new TrimmedTextBlock { Text = text, TextWrapping = TextWrapping.NoWrap };
+        return WithResource(title, StyledElement.ThemeProperty, "ToolTabBarTitleTextBlockTheme");
+    }
 
     /// <summary>An icon-only button with its name as the tooltip, like the buttons in Beutl's tool bars.</summary>
     public static Button IconButton(Icon icon, string name, Action onClick)
     {
         var button = new Button
         {
-            Padding = new Thickness(6),
             VerticalAlignment = VerticalAlignment.Center,
             Content = new FluentIcon { Icon = icon, FontSize = 16 },
         };
@@ -69,72 +64,102 @@ internal static class BeutlUi
         return WithResource(block, TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
     }
 
-    /// <summary>A bordered group, like the settings groups and lists in Beutl.</summary>
-    public static Border Group(Control child, Thickness? padding = null)
+    /// <summary>What belongs together, below a line that divides it from what is above and, if it has one, a title.</summary>
+    public static Border Section(Control content, string? title = null, bool first = false)
     {
-        var group = new Border { Child = child, Padding = padding ?? new Thickness(12) };
-        group.Classes.Add("options-group");
-        return group;
-    }
-
-    /// <summary>The empty state Beutl's tool tabs show: an icon in a rounded tile, a title, and an optional action.</summary>
-    public static StackPanel EmptyState(Icon icon, Control title, Control? action = null)
-    {
-        var tile = new Border
+        if (title != null)
         {
-            Width = 56,
-            Height = 56,
-            CornerRadius = new CornerRadius(16),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Child = WithResource(new FluentIcon { Icon = icon, FontSize = 24 }, TextElement.ForegroundProperty, "AccentTextFillColorPrimaryBrush"),
-        };
-        WithResource(tile, Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
-
-        var panel = new StackPanel
-        {
-            Spacing = 12,
-            MaxWidth = 320,
-            Margin = new Thickness(24),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children = { tile, title },
-        };
-        if (action != null)
-        {
-            action.HorizontalAlignment = HorizontalAlignment.Center;
-            panel.Children.Add(action);
+            TextBlock heading = Secondary(title);
+            heading.Height = 32;
+            heading.Padding = new Thickness(0, 6, 0, 0);
+            content = new StackPanel { Children = { heading, content } };
         }
 
-        return panel;
-    }
-
-    public static TextBlock EmptyTitle() => new() { FontSize = 16, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap };
-
-    /// <summary>A label and its editor on one row, like a row of Beutl's property panel.</summary>
-    public static void AddRow(Grid grid, int row, string label, Control editor, bool alignTop = false)
-    {
-        while (grid.RowDefinitions.Count <= row)
-            grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-
-        TextBlock text = new()
+        var section = new Border
         {
-            Text = label,
-            VerticalAlignment = alignTop ? VerticalAlignment.Top : VerticalAlignment.Center,
-            Margin = alignTop ? new Thickness(0, 6, 0, 0) : default,
+            Padding = title != null ? new Thickness(Gap, 6, Gap, Gap) : new Thickness(Gap),
+            BorderThickness = new Thickness(0, first ? 0 : 1, 0, 0),
+            Child = content,
         };
-        Grid.SetRow(text, row);
-        Grid.SetRow(editor, row);
-        Grid.SetColumn(editor, 1);
-        grid.Children.Add(text);
-        grid.Children.Add(editor);
+        return WithResource(section, Border.BorderBrushProperty, "DividerStrokeColorDefaultBrush");
     }
 
-    public static Grid Rows() => new()
+    /// <summary>Turns a text box into a field of one line, with its name inside at the start and the text at the end.</summary>
+    public static TextBox TextField(string name, TextBox box, Control? end = null)
     {
-        ColumnDefinitions = new ColumnDefinitions("Auto,*"),
-        ColumnSpacing = 12,
-        RowSpacing = 8,
-    };
+        box.Tag = name;
+        box.InnerRightContent = end;
+        return WithResource(box, StyledElement.ThemeProperty, "PropertyFieldNamedTextBox");
+    }
+
+    /// <summary>A field for text of several lines, below its name in the same box.</summary>
+    public static Border MultilineField(string name, TextBox box)
+    {
+        box.TextWrapping = TextWrapping.Wrap;
+        box.HorizontalContentAlignment = HorizontalAlignment.Left;
+        box.VerticalContentAlignment = VerticalAlignment.Top;
+        box.Margin = new Thickness(10, 0, 10, 8);
+        AutomationProperties.SetName(box, name);
+        WithResource(box, StyledElement.ThemeProperty, "PropertyFieldTextBox");
+
+        TextBlock heading = FieldName(name);
+        heading.Height = 30;
+        heading.Padding = new Thickness(0, 6, 0, 0);
+        Border field = Field(new StackPanel { Children = { heading, box } });
+
+        // Only the field whose text is being edited has an outline.
+        IDisposable? outline = null;
+        box.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != InputElementFocusWithin)
+                return;
+
+            outline?.Dispose();
+            outline = box.IsKeyboardFocusWithin
+                ? field.Bind(Border.BorderBrushProperty, field.GetResourceObservable("TextControlBorderBrushFocused"), BindingPriority.LocalValue)
+                : null;
+        };
+        return field;
+    }
+
+    /// <summary>A field that opens a list of choices.</summary>
+    public static Border ChoiceField(string name, ComboBox box)
+    {
+        box.Tag = name;
+        AutomationProperties.SetName(box, name);
+        return Field(WithResource(box, StyledElement.ThemeProperty, "PropertyFieldComboBox"));
+    }
+
+    /// <summary>A field that is on or off, which a click anywhere on it changes.</summary>
+    public static Border SwitchField(string name, ToggleButton button)
+    {
+        button.Content = name;
+        AutomationProperties.SetName(button, name);
+        return Field(WithResource(button, StyledElement.ThemeProperty, "PropertyFieldToggleButton"));
+    }
+
+    /// <summary>A field that is a button as a whole: its name, then what a click does, and an icon at the end.</summary>
+    public static Border ButtonField(string name, string action, Icon icon, Action onClick)
+    {
+        var glyph = new FluentIcon { Icon = icon, FontSize = 16, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(glyph, Dock.Right);
+        var inside = new PropertyFieldPanel
+        {
+            Margin = new Thickness(0, 0, 8, 0),
+            Children = { FieldName(name), new TextBlock { Text = action, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis } },
+        };
+        var button = new Button { Content = new DockPanel { Children = { glyph, inside } } };
+        AutomationProperties.SetName(button, $"{name}: {action}");
+        button.Click += (_, _) => onClick();
+        return Field(WithResource(button, StyledElement.ThemeProperty, "PropertyFieldButton"));
+    }
+
+    /// <summary>The box of a field: a faint fill without a border.</summary>
+    public static Border Field(Control content) =>
+        WithResource(new Border { Child = content }, StyledElement.ThemeProperty, "PropertyFieldBorder");
+
+    public static TextBlock FieldName(string name) =>
+        WithResource(new TextBlock { Text = name }, StyledElement.ThemeProperty, "PropertyFieldName");
 
     /// <summary>Binds a property to a theme resource, so the control follows Beutl's theme and its light/dark switch.</summary>
     public static T WithResource<T>(T control, AvaloniaProperty property, string key)
@@ -143,4 +168,6 @@ internal static class BeutlUi
         control.Bind(property, control.GetResourceObservable(key));
         return control;
     }
+
+    private static AvaloniaProperty InputElementFocusWithin => Avalonia.Input.InputElement.IsKeyboardFocusWithinProperty;
 }
