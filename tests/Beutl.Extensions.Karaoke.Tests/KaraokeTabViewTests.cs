@@ -190,6 +190,26 @@ public class KaraokeTabViewTests
     }
 
     [AvaloniaTest]
+    public void EnterPressesTheButtonsInTheTimeFields()
+    {
+        using var f = new EditorFixture();
+        (Window window, KaraokeTabView view) = Open(f);
+        Select(view, f.ViewModel.Rows[0]);
+        Button[] buttons = Find<TextBox>(view).SelectMany(box => box.GetVisualDescendants().OfType<Button>())
+            .Where(button => button.IsEffectivelyVisible).ToArray();
+        Assert.That(buttons, Has.Length.EqualTo(3), "Start has two buttons, and end has one.");
+        int pressed = 0;
+        foreach (Button button in buttons)
+        {
+            button.Click += (_, _) => pressed++;
+            Assert.That(button.Focus(NavigationMethod.Tab), Is.True);
+            Press(window, Key.Enter, PhysicalKey.Enter);
+        }
+
+        Assert.That(pressed, Is.EqualTo(3));
+    }
+
+    [AvaloniaTest]
     public void AChipTimeIsCommittedWithEnter()
     {
         using var f = new EditorFixture();

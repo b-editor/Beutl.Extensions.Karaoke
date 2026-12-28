@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Styling;
+using Beutl.Controls;
 using Beutl.Controls.Styling.Themes;
 using Beutl.Extensions.Karaoke.Tests;
 using FluentAvalonia.Styling;
@@ -41,6 +42,11 @@ public sealed class HeadlessApp : Application
         Styles.Add(new StyleInclude(baseUri)
         {
             Source = new Uri("avares://Beutl.Controls/Styles.axaml"),
+        });
+        // As in Beutl's App.axaml: Enter in a text box moves the focus on.
+        Styles.Add(new Style(x => x.OfType<TextBox>())
+        {
+            Setters = { new Setter(TextBoxAttachment.EnterDownBehaviorProperty, TextBoxAttachment.EnterBehaviorMode.Auto) },
         });
     }
 }

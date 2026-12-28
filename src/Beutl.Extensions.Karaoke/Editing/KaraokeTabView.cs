@@ -462,9 +462,12 @@ public sealed class KaraokeTabView : UserControl
         {
             [!TextBox.TextProperty] = new Binding(path) { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.LostFocus },
         };
+        // Beutl moves the focus on when Enter is pressed anywhere in a text box, and would take the key from the buttons
+        // at its end.
+        TextBoxAttachment.SetEnterDownBehavior(box, TextBoxAttachment.EnterBehaviorMode.None);
         box.AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key == Key.Enter)
+            if (e.Key == Key.Enter && box.IsFocused)
             {
                 e.Handled = true;
                 BindingOperations.GetBindingExpressionBase(box, TextBox.TextProperty)?.UpdateSource();
