@@ -39,21 +39,8 @@ public sealed class KaraokeTabViewModel : IToolContext
     private List<(int Start, int Length)> _tapUnits = [];
     private readonly List<TimeSpan> _tapTimes = [];
 
-    // Taps are timed in real time while playing. The playhead only moves when a rendered frame is shown, so it
-    // steps by frames and falls behind the audio when rendering is slow; the time since playback started does not.
     private readonly IPreviewPlayer? _player;
-    private readonly IEditorContext? _editor;
-    private readonly ContextCommandDefinition? _playPause;
     private readonly IDisposable? _playingSubscription;
-    private readonly IDisposable? _frameSubscription;
-    private readonly Lock _playbackLock = new();
-    private bool _playing;
-    // The scene time playback started from, the moment on Time when the audio was there, and the last frame shown.
-    // Until a frame is shown, the moment is when playback was asked for.
-    private MediaTime _playStart;
-    private TimeSpan _playOrigin;
-    private MediaTime _lastFrame;
-    private bool _anchored;
     // Whether a tap started playback, so that the tab stops it again when the line is done.
     private bool _startedPlayback;
 
@@ -65,13 +52,7 @@ public sealed class KaraokeTabViewModel : IToolContext
         _clock = services.GetService(typeof(IEditorClock)) as IEditorClock;
         _history = services.GetService(typeof(HistoryManager)) as HistoryManager;
         _player = services.GetService(typeof(IPreviewPlayer)) as IPreviewPlayer;
-        _editor = services as IEditorContext;
-        _playPause = _editor?.Extension.ContextCommands.FirstOrDefault(command => command.Id == "editor.playPause");
-        if (_player != null && _clock != null)
-        {
-            _playingSubscription = _player.IsPlaying.Subscribe(OnPlayingChanged);
-            _frameSubscription = _clock.CurrentTime.Subscribe(OnFrameShown);
-        }
+        _playingSubscription = _player?.IsPlaying.Subscribe(_ => OnPlayingChanged());
 
         TapStartsPlayback.Subscribe(_ =>
         {
@@ -133,9 +114,6 @@ public sealed class KaraokeTabViewModel : IToolContext
 
     /// <summary>Whether a tap while playback is stopped starts it instead of being timed.</summary>
     public ReactivePropertySlim<bool> TapStartsPlayback { get; } = new(true);
-
-    /// <summary>The clock taps are timed with while playing; tests replace it.</summary>
-    internal TimeProvider Time { get; set; } = TimeProvider.System;
 
     /// <summary>Raised with the row now holding a line that was just added or moved, so the view can select it.</summary>
     public event Action<LyricRowViewModel>? RowFocusRequested;
@@ -255,8 +233,8 @@ public sealed class KaraokeTabViewModel : IToolContext
 
     /// <summary>
     /// Starts timing the line by tapping: each <see cref="Tap"/> takes the time as the start of the next unit, and
-    /// one more tap after the last unit marks where singing ends. While playing, the time is how long playback has
-    /// run, not the playhead; with <see cref="TapStartsPlayback"/>, a tap while stopped starts playback instead.
+    /// one more tap after the last unit marks where singing ends. While playing, the time is the one playback runs
+    /// on, not the playhead; with <see cref="TapStartsPlayback"/>, a tap while stopped starts playback instead.
     /// </summary>
     public void StartTapping(LyricRowViewModel row)
     {
@@ -277,8 +255,9 @@ public sealed class KaraokeTabViewModel : IToolContext
 
         if (WaitsForPlayback)
         {
-            _startedPlayback = true;
-            _ = _playPause!.RunAsync(_editor, new ContextCommandExecution(_playPause.Id) { EditorContext = _editor });
+            // The player refuses to start while it is still pausing, for example; the next tap tries again.
+            _player!.Play();
+            _startedPlayback = _player.IsPlaying.Value;
             UpdateTapPrompt();
             return;
         }
@@ -322,8 +301,7 @@ public sealed class KaraokeTabViewModel : IToolContext
     }
 
     // Whether the next tap starts playback rather than being timed.
-    private bool WaitsForPlayback => TapStartsPlayback.Value && _player is { IsPlaying.Value: false }
-        && _playPause?.CanRun(_editor, new ContextCommandExecution(_playPause.Id) { EditorContext = _editor }) == true;
+    private bool WaitsForPlayback => TapStartsPlayback.Value && _player is { IsPlaying.Value: false };
 
     private void UpdateTapPrompt()
     {
@@ -343,19 +321,8 @@ public sealed class KaraokeTabViewModel : IToolContext
                 : Strings.TapEndPrompt;
     }
 
-    private void OnPlayingChanged(bool playing)
+    private void OnPlayingChanged()
     {
-        lock (_playbackLock)
-        {
-            _playing = playing;
-            if (playing)
-            {
-                _playStart = _lastFrame = _clock!.CurrentTime.Value;
-                _playOrigin = Time.GetElapsedTime(0);
-                _anchored = false;
-            }
-        }
-
         // Playback starts and stops on the player's threads.
         if (Dispatcher.UIThread.CheckAccess())
             Apply();
@@ -370,42 +337,9 @@ public sealed class KaraokeTabViewModel : IToolContext
         }
     }
 
-    // Each frame is shown at or after its time, so it bounds when the audio was at the start, and the earliest bound
-    // is the closest. A frame before the last one means playback was moved back, so it starts again from there.
-    private void OnFrameShown(MediaTime time)
-    {
-        lock (_playbackLock)
-        {
-            if (!_playing)
-                return;
-
-            TimeSpan now = Time.GetElapsedTime(0);
-            if (time < _lastFrame)
-            {
-                _playStart = time;
-                _playOrigin = now;
-            }
-            else if (now - (time - _playStart).ToTimeSpan() is var origin && (!_anchored || origin < _playOrigin))
-            {
-                _playOrigin = origin;
-            }
-
-            _anchored = true;
-            _lastFrame = time;
-        }
-    }
-
-    // The scene time to tap at: how long playback has run while playing, the playhead otherwise.
-    private MediaTime? SceneTimeNow()
-    {
-        lock (_playbackLock)
-        {
-            if (_playing)
-                return _playStart + MediaTime.FromTimeSpan(Time.GetElapsedTime(0) - _playOrigin);
-        }
-
-        return _clock?.CurrentTime.Value;
-    }
+    // The scene time to tap at. The playhead only moves when a rendered frame is shown, so it steps by frames and
+    // falls behind the audio when rendering is slow; the time playback runs on does not. A stopped player gives null.
+    private MediaTime? SceneTimeNow() => _player?.GetPlaybackTime() ?? _clock?.CurrentTime.Value;
 
     // ---------------------------------------------------------------- import / export
 
@@ -791,7 +725,6 @@ public sealed class KaraokeTabViewModel : IToolContext
     public void Dispose()
     {
         _playingSubscription?.Dispose();
-        _frameSubscription?.Dispose();
         if (_scene != null)
             _scene.Children.CollectionChanged -= OnSceneChildrenChanged;
         if (Target.Value is { } drawable)

@@ -312,37 +312,48 @@ public class KaraokeTabViewModelTests
     }
 
     [AvaloniaTest]
-    public void TapsWhilePlayingAreTimedFromWhenPlaybackStarted()
+    public void TapsWhilePlayingAreTimedByThePlayer()
     {
         using var f = new EditorFixture(withPlayer: true);
         f.ViewModel.SetTarget(f.Drawable);
         f.ViewModel.TapStartsPlayback.Value = false;
         f.ViewModel.StartTapping(f.ViewModel.Rows[2]);
 
-        f.Clock.Seek(MediaTime.FromSeconds(6.0));
-        f.Player!.Playing.Value = true;
-        // The first frames are shown late, the earliest by 0.05 s, so the audio left 6.0 s 0.05 s after playback was asked for.
-        f.Time.Advance(0.1);
-        f.Clock.Seek(MediaTime.FromSeconds(6.05));
-        f.Time.Advance(0.1);
+        // Rendering stalls and the playhead stays at 6.1 s, while the audio plays on.
         f.Clock.Seek(MediaTime.FromSeconds(6.1));
-
-        // Then rendering stalls and the playhead stays at 6.1 s, while the taps follow the time since the audio started.
-        f.Time.Advance(0.05);
-        f.ViewModel.Tap();
-        f.Time.Advance(0.4);
-        f.ViewModel.Tap();
-        f.Time.Advance(0.9);
-        f.ViewModel.Tap();
+        f.Player!.Playing.Value = true;
+        foreach (double time in new[] { 6.2, 6.6, 7.5 })
+        {
+            f.Player.PlaybackTime = MediaTime.FromSeconds(time);
+            f.ViewModel.Tap();
+        }
 
         Assert.That(f.Lines[2].Words.Select(w => (w.Start.TotalSeconds, w.End.TotalSeconds)), Is.EqualTo(new[] { (5.2, 5.6), (5.6, 6.5) }));
         Assert.That(f.Player.Playing.Value, Is.True, "Playback the user started keeps going.");
     }
 
     [AvaloniaTest]
+    public void TapsReadThePlayheadWhenThePlayerReportsNoTime()
+    {
+        using var f = new EditorFixture(withPlayer: true);
+        f.ViewModel.SetTarget(f.Drawable);
+        f.ViewModel.StartTapping(f.ViewModel.Rows[2]);
+        f.Player!.Playing.Value = true;
+
+        foreach (double time in new[] { 6.2, 6.6, 7.5 })
+        {
+            f.Clock.Seek(MediaTime.FromSeconds(time));
+            f.ViewModel.Tap();
+        }
+
+        Assert.That(f.Lines[2].Words.Select(w => (w.Start.TotalSeconds, w.End.TotalSeconds)), Is.EqualTo(new[] { (5.2, 5.6), (5.6, 6.5) }));
+    }
+
+    [AvaloniaTest]
     public void TappingWhileStoppedReadsThePlayhead()
     {
         using var f = new EditorFixture(withPlayer: true);
+        f.Player!.PlaybackTime = MediaTime.FromSeconds(9);
         f.ViewModel.SetTarget(f.Drawable);
         f.ViewModel.TapStartsPlayback.Value = false;
         f.ViewModel.StartTapping(f.ViewModel.Rows[2]);
@@ -350,12 +361,11 @@ public class KaraokeTabViewModelTests
         foreach (double time in new[] { 6.2, 6.6, 7.5 })
         {
             f.Clock.Seek(MediaTime.FromSeconds(time));
-            f.Time.Advance(10);
             f.ViewModel.Tap();
         }
 
         Assert.That(f.Lines[2].Words.Select(w => w.Start.TotalSeconds), Is.EqualTo(new[] { 5.2, 5.6 }));
-        Assert.That(f.Context.Commands, Is.Empty);
+        Assert.That(f.Player.PlayCount, Is.Zero);
     }
 
     [AvaloniaTest]
@@ -368,17 +378,16 @@ public class KaraokeTabViewModelTests
         Assert.That(f.ViewModel.TapPrompt.Value, Is.EqualTo("T で再生を開始"));
 
         f.ViewModel.Tap();
-        Assert.That(f.Context.Commands, Is.EqualTo(new[] { "editor.playPause" }));
-        Assert.That(f.Player!.Playing.Value, Is.True);
+        Assert.That(f.Player!.PlayCount, Is.EqualTo(1));
+        Assert.That(f.Player.Playing.Value, Is.True);
         Assert.That(f.ViewModel.TapState.Value!.Tapped, Is.Zero, "The tap that starts playback is not timed.");
         Assert.That(f.ViewModel.TapPrompt.Value, Does.Contain("「さ」"));
 
-        f.Time.Advance(0.2);
-        f.ViewModel.Tap();
-        f.Time.Advance(0.4);
-        f.ViewModel.Tap();
-        f.Time.Advance(0.9);
-        f.ViewModel.Tap();
+        foreach (double time in new[] { 6.2, 6.6, 7.5 })
+        {
+            f.Player.PlaybackTime = MediaTime.FromSeconds(time);
+            f.ViewModel.Tap();
+        }
 
         Assert.That(f.Lines[2].Words.Select(w => (w.Start.TotalSeconds, w.End.TotalSeconds)), Is.EqualTo(new[] { (5.2, 5.6), (5.6, 6.5) }));
         Assert.That(f.Player.Playing.Value, Is.False, "Playback a tap started stops with the line.");
@@ -393,24 +402,41 @@ public class KaraokeTabViewModelTests
         f.Clock.Seek(MediaTime.FromSeconds(6.0));
         f.ViewModel.StartTapping(f.ViewModel.Rows[2]);
         f.ViewModel.Tap();
-        f.Time.Advance(0.2);
+        f.Player!.PlaybackTime = MediaTime.FromSeconds(6.2);
         f.ViewModel.Tap();
 
         // The user pauses at 6.3 s.
         f.Clock.Seek(MediaTime.FromSeconds(6.3));
-        f.Player!.Playing.Value = false;
+        f.Player.Playing.Value = false;
         Assert.That(f.ViewModel.TapPrompt.Value, Is.EqualTo("T で再生を開始"));
 
         f.ViewModel.Tap();
         Assert.That(f.Player.Playing.Value, Is.True);
         Assert.That(f.ViewModel.TapState.Value!.Tapped, Is.EqualTo(1));
-        f.Time.Advance(0.3);
+        f.Player.PlaybackTime = MediaTime.FromSeconds(6.6);
         f.ViewModel.Tap();
-        f.Time.Advance(0.5);
+        f.Player.PlaybackTime = MediaTime.FromSeconds(7.1);
         f.ViewModel.Tap();
 
         Assert.That(f.Lines[2].Words.Select(w => w.Start.TotalSeconds), Is.EqualTo(new[] { 5.2, 5.6 }));
         Assert.That(f.Player.Playing.Value, Is.False);
+    }
+
+    [AvaloniaTest]
+    public void ATapThatCannotStartPlaybackIsNotTimed()
+    {
+        using var f = new EditorFixture(withPlayer: true);
+        f.ViewModel.SetTarget(f.Drawable);
+        f.ViewModel.StartTapping(f.ViewModel.Rows[2]);
+        f.Player!.RefusesToPlay = true;
+        f.ViewModel.Tap();
+        Assert.That(f.ViewModel.TapState.Value!.Tapped, Is.Zero);
+        Assert.That(f.ViewModel.TapPrompt.Value, Is.EqualTo("T で再生を開始"));
+
+        // The user starts playback, so it goes on when the tapping ends.
+        f.Player.Playing.Value = true;
+        f.ViewModel.CancelTapping();
+        Assert.That(f.Player.Playing.Value, Is.True);
     }
 
     [AvaloniaTest]

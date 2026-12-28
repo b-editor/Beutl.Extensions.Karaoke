@@ -33,7 +33,7 @@
             <StronglyTypedLanguage>C#</StronglyTypedLanguage>
             <StronglyTypedNamespace>Beutl.Extensions.Karaoke.Localization</StronglyTypedNamespace>
             <StronglyTypedClassName>Strings</StronglyTypedClassName>
-            <StronglyTypedFileName>$(BaseIntermediateOutputPath)$(Configuration)/$(TargetFramework)/Strings.Designer.cs</StronglyTypedFileName>
+            <StronglyTypedFileName>$(IntermediateOutputPath)Strings.Designer.cs</StronglyTypedFileName>
             <PublicClass>true</PublicClass>
         </EmbeddedResource>
     </ItemGroup>

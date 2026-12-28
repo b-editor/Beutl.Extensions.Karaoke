@@ -53,7 +53,7 @@ internal sealed class EditorFixture : IDisposable
         }
 
         Context = new FakeEditorContext(Scene, this);
-        ViewModel = new KaraokeTabViewModel(new KaraokeTabExtension(), Context) { Time = Time };
+        ViewModel = new KaraokeTabViewModel(new KaraokeTabExtension(), Context);
     }
 
     public Scene Scene { get; }
@@ -67,9 +67,6 @@ internal sealed class EditorFixture : IDisposable
     public FakeSelection Selection { get; } = new();
 
     public FakeClock Clock { get; } = new();
-
-    /// <summary>The real time the tab times taps with while playing.</summary>
-    public ManualTime Time { get; } = new();
 
     public FakePlayer? Player { get; }
 
@@ -135,22 +132,18 @@ internal sealed class FakeClock : IEditorClock
     public void Seek(MediaTime time) => _currentTime.Value = time;
 }
 
-/// <summary>A clock that only moves when the test says so.</summary>
-internal sealed class ManualTime : TimeProvider
-{
-    public TimeSpan Now { get; set; } = TimeSpan.FromSeconds(100);
-
-    public void Advance(double seconds) => Now += TimeSpan.FromSeconds(seconds);
-
-    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-
-    public override long GetTimestamp() => Now.Ticks;
-}
-
-/// <summary>A preview player that plays when told to; frames are shown by setting the clock.</summary>
+/// <summary>A preview player that plays when told to; its time and the editor's clock only move when the test says so.</summary>
 internal sealed class FakePlayer : IPreviewPlayer
 {
     public ReactivePropertySlim<bool> Playing { get; } = new();
+
+    /// <summary>Where playback is while playing, or null for a player that does not report it.</summary>
+    public MediaTime? PlaybackTime { get; set; }
+
+    /// <summary>Whether <see cref="Play"/> does nothing, as while the player is still pausing.</summary>
+    public bool RefusesToPlay { get; set; }
+
+    public int PlayCount { get; private set; }
 
     public int PauseCount { get; private set; }
 
@@ -159,6 +152,15 @@ internal sealed class FakePlayer : IPreviewPlayer
     public IObservable<Unit> AfterRendered => Observable.Never<Unit>();
 
     public IReadOnlyReactiveProperty<bool> IsPlaying => Playing;
+
+    public void Play()
+    {
+        PlayCount++;
+        if (!RefusesToPlay)
+            Playing.Value = true;
+    }
+
+    public MediaTime? GetPlaybackTime() => Playing.Value ? PlaybackTime : null;
 
     public Task Pause()
     {
@@ -170,22 +172,6 @@ internal sealed class FakePlayer : IPreviewPlayer
 
 internal sealed class FakeEditorContext(CoreObject obj, EditorFixture fixture) : IEditorContext
 {
-    /// <summary>The commands the tab asked the editor to run, in order.</summary>
-    public List<string> Commands { get; } = [];
-
-    public Task ExecuteAsync(ContextCommandExecution execution)
-    {
-        Commands.Add(execution.CommandId);
-        if (execution.CommandId == "editor.playPause" && fixture.Player is { } player)
-        {
-            if (player.Playing.Value)
-                return player.Pause();
-            player.Playing.Value = true;
-        }
-
-        return Task.CompletedTask;
-    }
-
     public CoreObject Object => obj;
 
     public EditorExtension Extension { get; } = new FakeEditorExtension();
@@ -220,14 +206,6 @@ internal sealed class FakeEditorExtension : EditorExtension
     public override string Name => "Test editor";
 
     public override string DisplayName => Name;
-
-    public override IEnumerable<ContextCommandDefinition> ContextCommands =>
-    [
-        new ContextCommandDefinition<FakeEditorContext>("editor.playPause")
-        {
-            ExecuteOnAsync = (editor, execution) => editor.ExecuteAsync(execution)
-        }
-    ];
 
     public override FilePickerFileType GetFilePickerFileType() => throw new NotSupportedException();
 
